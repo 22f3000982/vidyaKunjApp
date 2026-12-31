@@ -1,0 +1,5 @@
+# Copy to .dev.vars for local work. Never commit the real file.
+# Make each value with: node -e "console.log(crypto.randomBytes(32).toString('base64'))"
+DATA_KEY=
+PEPPER=
+SETUP_KEY=

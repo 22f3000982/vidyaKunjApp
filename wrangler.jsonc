@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vidya-kunj-app",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
+  // Put the real database id here when the database is made in Cloudflare.
+  "d1_databases": [{ "binding": "DB", "database_name": "vidya-kunj", "database_id": "local", "migrations_dir": "migrations" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "vidya-kunj-files" }]
+}

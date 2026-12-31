@@ -1,0 +1,24 @@
+@import 'tailwindcss';
+@custom-variant dark (@media (prefers-color-scheme: dark));
+@theme {
+  --font-sans: Inter, 'Noto Sans Devanagari', system-ui, sans-serif;
+  --color-navy: #0f2557; --color-bg: var(--bg); --color-ink: var(--ink); --color-mut: var(--mut); --color-line: var(--line); --color-soft: var(--soft); --color-panel: var(--panel);
+  --color-blue: var(--blue); --color-btn: var(--btn); --color-ok: var(--ok); --color-okb: var(--okb); --color-warn: var(--warn); --color-warnb: var(--warnb); --color-bad: var(--bad); --color-badb: var(--badb);
+}
+:root { color-scheme: light dark; --bg: light-dark(#fff, #0a1326); --ink: light-dark(#101a33, #e9eefb); --mut: light-dark(#53607c, #a3b0cc); --line: light-dark(#d5ddec, #2a3a63); --soft: light-dark(#eef3fd, #16244a); --panel: light-dark(#fff, #101b36);
+  --blue: light-dark(#1b5be0, #8ab2ff); --btn: light-dark(#1b5be0, #2f6bea); --ok: light-dark(#11734a, #5fd39c); --okb: light-dark(#e1f4ea, #12382a); --warn: light-dark(#9a4b00, #ffb566); --warnb: light-dark(#fff0dc, #422b10); --bad: light-dark(#b4232c, #ff9a9a); --badb: light-dark(#fde8e8, #451c22) }
+@layer base {
+  * { min-width: 0 }
+  body { background: var(--bg); color: var(--ink); overflow-x: clip }
+  button, summary, [role='button'] { cursor: pointer } button:disabled { cursor: default }
+  :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px }
+  h1 { font-size: clamp(26px, 3.4vw, 34px); line-height: 1.15; font-weight: 700; letter-spacing: -0.02em } h2 { font-size: 19px; font-weight: 700 }
+  dialog { margin: auto; color: inherit } dialog::backdrop { background: #0a1326a8 }
+}
+@keyframes pop { from { opacity: 0; transform: translateY(8px) } }
+@keyframes nudge { 25% { transform: translateX(-5px) } 75% { transform: translateX(5px) } }
+.pop { animation: pop 0.18s ease-out } .nudge { animation: nudge 0.12s 2 }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
+/* Paper: only the sheet is printed, never the screen behind it. */
+.sheet { display: none }
+@media print { :root { color-scheme: light } body { background: #fff } #root { display: none !important } .sheet { display: block; color: #000; font-size: 13px } }
