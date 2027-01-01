@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aadhaarError, dobError, gmailError, mobileError, nameError, readDate, spaced, suggestEmail, titleCase, verhoeffOk } from '../shared/rules.ts'
+import { aadhaarError, dobError, gmailError, mobileError, nameError, passwordError, readDate, spaced, suggestEmail, titleCase, typeDate, verhoeffOk } from '../shared/rules.ts'
 
 /** Finds the right last digit, so tests never use a real person's number. */
 export const withCheck = (n11: string) => { for (let i = 0; i < 10; i++) if (verhoeffOk(n11 + i)) return n11 + i; throw 0 }
@@ -24,4 +24,9 @@ describe('other boxes', () => {
   it('date of birth', () => { expect(dobError('2011-05-15')).toBeNull(); for (const v of ['2011-02-30', '2099-01-01', '1900-01-01', '']) expect(dobError(v)).not.toBeNull() })
   it('reads dates the way people type them', () => { for (const v of ['15052011', '15/05/2011', '15-5-2011', '2011-05-15']) expect(readDate(v)).toBe('2011-05-15'); expect(readDate('31022011')).toBeNull(); expect(readDate('hello')).toBeNull() })
   it('names, Hindi too', () => { expect(nameError('राहुल कुमार')).toBeNull(); expect(nameError('Rahul 2')).not.toBeNull(); expect(titleCase('  rahul   kumar ')).toBe('Rahul Kumar') })
+})
+
+describe('typing a date of birth and a password', () => {
+  it('puts the slashes in, and leaves passwords alone', () => { expect(['15', '1505', '15052011', '15/05/2011', '2011-05-15', '150520119', 'abc12'].map(typeDate)).toEqual(['15', '15/05', '15/05/2011', '15/05/2011', '15/05/2011', '15/05/2011', 'abc12']) })
+  it('needs six, with a letter', () => { expect(passwordError('abc12')).toContain('1 more'); expect(passwordError('123456')).toBeTruthy(); expect(passwordError('abc123')).toBeNull() })
 })

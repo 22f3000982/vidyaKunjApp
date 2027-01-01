@@ -1,12 +1,13 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { key, world } from './help.ts'
+import { setDone } from '../worker/env.ts'
 import { addMonth, months, splitParts, verhoeffOk } from '../shared/rules.ts'
 
 const aad = (n: number) => { const b = '9' + String(n).padStart(10, '0'); for (let i = 0; i < 10; i++) if (verhoeffOk(b + i)) return b + i; throw 0 }
 let w: Awaited<ReturnType<typeof world>>, owner: any, admin: any, teacher: any, batch = 0, n = 0, slip = 0
 const login = async (e: string, k = e) => { const b = w.browser(); await b.post('/login', { id: e + '@x.com', key: key(k) }); return b }
 /** Logins last 7 days, so jumping ahead needs a new one. */
-const jump = async (d: string) => { at(d); await w.env.DB.prepare("update settings set value = '2026-12' where key = 'feesUpTo'").run(); admin = await login('admin') }
+const jump = async (d: string) => { at(d); setDone({ env: w.env }, 'fees', ''); await w.env.DB.prepare("update settings set value = '2026-12' where key = 'feesUpTo'").run(); admin = await login('admin') }
 const at = (d: string) => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(d + 'T10:00:00+05:30')) }
 const add = async (x = {}) => { n++; const r = await admin.post('/students', { name: 'rahul kumar', father: 'rajesh kumar', dob: '2011-05-15', mobile: '98123456' + String(n).padStart(2, '0'), aadhaar: aad(n), batchId: batch, startOn: '2026-10-01', feeType: 'month', feeAmount: 800, firstMonthFee: 400, admissionFee: 500, testFee: 300, ...x }); expect(r.json.error).toBeUndefined(); return r.json.id as number }
 const acc = async (id: number) => (await admin.get('/fees/students/' + id)).json
@@ -28,15 +29,15 @@ describe('months and instalments', () => {
 
 describe('what a student owes', () => {
   it('starts with the agreed first month, then the full fee', async () => {
-    const a = await acc(await add()); expect(a.charges.map((c: any) => [c.month ?? c.kind, c.amount])).toEqual([['admission', 500], ['test', 300], ['2026-10', 400], ['2026-11', 800], ['2026-12', 800]]); expect(a.due).toBe(2800); expect(a.ahead.map((x: any) => x.month)).toEqual(['2027-01', '2027-02', '2027-03'])
+    const a = await acc(await add()); expect(a.charges.map((c: any) => [c.month ?? c.kind, c.amount])).toEqual([['admission', 500], ['test', 300], ['2026-10', 400], ['2026-11', 800], ['2026-12', 800]]); expect(a.due).toBe(2800); expect(a.ahead.map((x: any) => x.month)).toEqual([...months('2027-01', '2027-11')])
   })
   it('leaves out what is waived, and a start in the next month', async () => { const a = await acc(await add({ admissionFee: 0, testFee: 0, startOn: '2027-01-01', firstMonthFee: 800 })); expect(a.charges).toEqual([]); expect(a.due).toBe(0) })
   it('counts from a later month with old dues, for old students', async () => { const a = await acc(await add({ admissionFee: 0, testFee: 0, feeFrom: '2026-12', oldDue: 1600 })); expect(a.charges.map((c: any) => [c.kind, c.amount])).toEqual([['old', 1600], ['month', 800]]) })
-  it('adds each new month once, only for those who are still here, and stops at the end of the session', async () => {
+  it('adds each new month once, only for those who are still here, and goes on after March', async () => {
     const id = await add(), gone = await add(); await admin.post(`/students/${gone}/active`, { active: false })
     await jump('2027-02-20'); await Promise.all([admin.get('/fees/dues'), admin.get('/home'), acc(id)]); expect((await acc(id)).charges.filter((c: any) => c.kind === 'month').map((c: any) => c.month)).toEqual(months('2026-10', '2027-02')); expect(row(await acc(gone), '2027-01')).toBeUndefined()
     await admin.post(`/students/${gone}/active`, { active: true }); expect(row(await acc(gone), '2027-01')).toBeUndefined(); expect(row(await acc(gone), '2027-02').amount).toBe(800)
-    await jump('2027-06-01'); expect((await acc(id)).charges.at(-1).month).toBe('2027-03')
+    await jump('2027-06-01'); expect((await acc(id)).charges.at(-1).month).toBe('2027-06')
   })
   it('splits a yearly fee, and refuses parts that do not add up', async () => {
     const parts = [{ dueOn: '2026-10-01', amount: 10000 }, { dueOn: '2027-01-05', amount: 18000 }], a = await acc(await add({ feeType: 'year', feeAmount: 28000, firstMonthFee: 0, admissionFee: 0, testFee: 0, parts }))
@@ -104,7 +105,7 @@ describe('taking money', () => {
 
 describe('lists', () => {
   it('finds who owes, by months, batch, kind and name', async () => {
-    const id = await add({ name: 'zoya khan' }), q = async (s: string) => (await admin.get('/fees/dues?' + s)).json, z = await q('q=zoya'); expect(z).toMatchObject({ total: 1, due: 2800 }); expect(z.rows[0]).toMatchObject({ id, months: 3, batches: 'EM-16', oldest: '2026-10-01' })
+    const id = await add({ name: 'zoya khan' }), q = async (s: string) => (await admin.get('/fees/dues?' + s)).json, z = await q('q=zoya'); expect(z).toMatchObject({ total: 1, due: 2800 }); expect(z.rows[0]).toMatchObject({ id, months: 3, batches: 'EM-16', oldest: '2026-10-01' }); expect(z.rows[0].what.split(',').sort()).toEqual(['2026-10', '2026-11', '2026-12', 'admission', 'test'])
     expect((await q('q=zoya&months=3')).total).toBe(1); expect((await q('q=zoya&months=1')).total).toBe(0); expect((await q('q=zoya&kind=test')).due).toBe(300); expect((await q(`q=zoya&batch=${batch}`)).total).toBe(1); expect((await q('q=zoya&show=clear')).total).toBe(0)
     const a = await acc(id); await pay(id, a.charges.map((c: any) => ({ chargeId: c.id, amount: c.amount }))); expect((await q('q=zoya')).total).toBe(0); expect((await q('q=zoya&show=clear')).rows[0].lastPaid).toBe('2026-12-10')
   })

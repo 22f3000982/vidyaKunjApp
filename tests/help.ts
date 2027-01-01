@@ -5,7 +5,7 @@ import app from '../worker/index.ts'
 
 export async function world() {
   const p = await getPlatformProxy<Env>({ persist: false, configPath: 'wrangler.jsonc' }), k = (n: number) => btoa(String.fromCharCode(...new Uint8Array(32).fill(n)))
-  const env = { ...p.env, DATA_KEY: k(1), PEPPER: k(2), SETUP_KEY: 'open-sesame' } as Env
+  const env = { ...p.env, DATA_KEY: k(1), PEPPER: k(2), SETUP_KEY: 'open-sesame', OMR_KEY: 'test-omr-key-0123456789' } as Env
   for (const f of readdirSync('migrations').filter(f => f.endsWith('.sql')).sort()) for (const s of readFileSync('migrations/' + f, 'utf8').split('--> statement-breakpoint')) await env.DB.prepare(s.replace(/^--.*$/gm, '').trim()).run()
   /** A browser with its own cookie. */
   const browser = (ip = '1.1.1.1') => {

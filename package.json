@@ -10,8 +10,14 @@
     "db:generate": "drizzle-kit generate",
     "db:local": "wrangler d1 migrations apply DB --local",
     "seed": "node scripts/seed.mjs",
-    "start": "npm run db:local && vite build && wrangler dev",
-    "keys": "node scripts/keys.mjs"
+    "start": "node scripts/keys.mjs && npm run db:local && vite build && wrangler dev",
+    "keys": "node scripts/keys.mjs",
+    "live": "node scripts/live.mjs",
+    "backup": "node scripts/db.mjs backup",
+    "restore": "node scripts/db.mjs restore",
+    "saaf": "node scripts/db.mjs clean",
+    "supreme": "node scripts/db.mjs owner",
+    "domain": "node scripts/domain.mjs"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

@@ -36,6 +36,12 @@ export function Select({ label, value, onChange, error, items, must, className }
   return <div className={cx('grid content-start gap-1', className)}><label htmlFor={id} className="text-sm font-semibold">{label}{must && <span className="text-bad" aria-hidden> *</span>}</label><select id={id} value={value} aria-invalid={!!error} onChange={e => onChange(e.target.value)} className={cx(box, error ? 'border-bad' : 'border-line')}>{items.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>{error && <div role="alert" className="text-sm font-medium text-bad">{t(error)}</div>}</div>
 }
 
+/** A box for more than one line. */
+export function TextBox({ label, value, onChange, error, must, rows = 4, ...p }: Omit<ComponentProps<'textarea'>, 'onChange' | 'value'> & { label: string; value: string; onChange: (v: string) => void; error?: string; must?: boolean }) {
+  const id = useId(), t = useT()
+  return <div className="grid content-start gap-1"><label htmlFor={id} className="text-sm font-semibold">{label}{must && <span className="text-bad" aria-hidden> *</span>}</label><textarea {...p} id={id} rows={rows} value={value} aria-required={must} aria-invalid={!!error} aria-describedby={id + 'm'} onChange={e => onChange(e.target.value)} className={cx(box, error ? 'border-bad' : 'border-line')} />{error && <div id={id + 'm'} role="alert" className="text-sm font-medium text-bad">{t(error)}</div>}</div>
+}
+
 /** Runs a save once at a time, shows server messages in the right boxes, and moves to the first wrong one. */
 export function useSave() {
   const t = useT(), toast = useToast(), [busy, setBusy] = useState(false), [errors, setErrors] = useState<Errors>({}), now = useRef(false), form = useRef<HTMLFormElement>(null)
@@ -79,5 +85,6 @@ export function Toasts({ children }: { children: ReactNode }) {
   useEffect(() => { const p = pop.current; if (!p) return; try { p.hidePopover() } catch {} if (l.length) p.showPopover() }, [l])
   return <TC value={add}>{children}<div ref={pop} popover="manual" role="status" className="fixed inset-x-4 top-auto bottom-24 mx-auto w-fit max-w-[calc(100vw-32px)] overflow-visible border-0 bg-transparent p-0">{l.map(x => <div key={x.id} className={cx('pop mt-2 rounded-xl px-4 py-3 font-medium shadow-lg', x.tone === 'ok' ? 'bg-[#101a33] text-white' : 'bg-[#b4232c] text-white')}>{x.text}</div>)}</div></TC>
 }
-export const Face = ({ id, name, big }: { id: number | null; name: string; big?: boolean }) => { const c = cx('flex-none rounded-lg bg-soft object-cover font-bold text-blue', big ? 'h-36 w-28 text-4xl' : 'h-11 w-[34px] text-sm'); return id ? <img src={`/api/files/${id}`} alt="" className={c} /> : <span aria-hidden className={cx(c, 'grid place-items-center')}>{name.split(' ').map(w => [...w][0]).join('').slice(0, 2)}</span> }
+export const initials = (name: string) => name.split(' ').map(w => [...w][0]).join('').slice(0, 2)
+export const Face = ({ id, name, big, tall }: { id: number | null; name: string; big?: boolean; /** Big enough to know the face. */ tall?: boolean }) => { const c = cx('flex-none rounded-lg bg-soft object-cover font-bold text-blue', big ? 'h-36 w-28 text-4xl' : tall ? 'h-20 w-[62px] bg-panel text-xl' : 'h-11 w-[34px] text-sm'); return id ? <img src={`/api/files/${id}`} alt="" className={c} /> : <span aria-hidden className={cx(c, 'grid place-items-center')}>{initials(name)}</span> }
 export const Stat = ({ n, label, onClick }: { n: ReactNode; label: string; onClick?: () => void }) => onClick ? <button type="button" onClick={onClick} className="group py-3.5 pr-3 text-start"><b className="block text-[28px] leading-tight tabular-nums group-hover:text-blue">{n}</b><span className="text-sm font-semibold text-blue">{label} ›</span></button> : <div className="py-3.5 pr-3"><b className="block text-[28px] leading-tight tabular-nums">{n}</b><span className="text-sm text-mut">{label}</span></div>

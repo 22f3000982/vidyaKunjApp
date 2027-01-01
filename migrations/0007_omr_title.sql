@@ -1,0 +1,1 @@
+ALTER TABLE `tests` ADD `omr_title` text;

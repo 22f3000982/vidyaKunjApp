@@ -71,8 +71,8 @@ describe('students', () => {
     const r = await admin.post('/students', student(5, { name: 'R2', mobile: '123', aadhaar: '999', email: 'x@yahoo.com', dob: '', feeAmount: '', batchId: '' })); expect(r.status).toBe(400)
     expect(Object.keys(r.json.fields).sort()).toEqual(['aadhaar', 'batchId', 'dob', 'email', 'feeAmount', 'mobile', 'name'])
   })
-  it('needs an Aadhaar or an email', async () => { expect((await admin.post('/students', student(5, { aadhaar: '' }))).json.fields.aadhaar).toMatch(/one to log in/); expect((await admin.post('/students', student(5, { aadhaar: '', email: 'five@gmail.com' }))).status).toBe(201) })
-  it('names the student who already has the Aadhaar', async () => { const r = await admin.post('/students', student(1)); expect(r.status).toBe(409); expect(r.json.fields.aadhaar).toContain(`Rahul Kumar, no. ${100 + s1}`) })
+  it('needs an Aadhaar or an email', async () => { expect((await admin.post('/students', student(5, { aadhaar: '' }))).json.fields.aadhaar).toMatch(/one to log in/); expect((await admin.post('/students', student(5, { aadhaar: '', email: 'five@gmail.com', dob: '2012-01-05' }))).status).toBe(201) })
+  it('names the student who already has the Aadhaar', async () => { const r = await admin.post('/students', student(1)); expect(r.status).toBe(409); expect(r.json.fields.aadhaar).toContain(`Rahul Kumar, roll no. ${100 + s1}`) })
   it('two clicks at once make one student', async () => { const r = await Promise.all([1, 2, 3].map(() => admin.post('/students', student(7)))); expect(r.map(x => x.status).sort()).toEqual([201, 409, 409]); expect((await w.env.DB.prepare("select count(*) n from enrolments where student_id not in (select id from students)").first())).toEqual({ n: 0 }) })
   it('finds by name, number and mobile', async () => { for (const q of ['RAHUL', String(100 + s1), '9812345601', 'rajesh']) expect((await admin.get('/students?q=' + q)).json.rows.map((r: any) => r.id), q).toContain(s1); expect((await admin.get('/students?q=%25')).status).toBe(200) })
   it('moves batch and keeps the history', async () => {
@@ -85,6 +85,7 @@ describe('students', () => {
     const m = (await s.get('/my')).json.student; expect([m.name, m.dob, m.mother]).toEqual(['Rahul Kumar', '2011-05-15', 'Sunita Devi']); expect(m.missing).toEqual(['photo'])
     expect((await s.patch('/my', { mobile: '9812345601', email: 'anjali@gmail.com' })).json.fields.email).toMatch(/someone else/)
   })
+  it('a student changes own mobile, never the parent’s', async () => { const id = (await admin.post('/students', student(12))).json.id, s = await login(aad(12), { dob: '2011-05-15' }); expect((await s.patch('/my', { mobile: '9999999999', mobile2: '9888888888' })).status).toBe(200); const x = (await admin.get('/students/' + id)).json.student; expect([x.mobile, x.mobile2]).toEqual(['9812345612', '9888888888']); await admin.post(`/students/${id}/active`, { active: false }) })
   it('one who left can look but not change', async () => { const id = (await admin.post('/students', student(9))).json.id; await admin.post(`/students/${id}/active`, { active: false }); const s = await login(aad(9), { dob: '2011-05-15' }); expect((await s.get('/my')).status).toBe(200); expect((await s.patch('/my', { mobile: '9812345609' })).status).toBe(403) })
 })
 
@@ -97,7 +98,7 @@ describe('photo and papers', () => {
     const ph = (await admin.put(`/students/${s1}/files/photo`, jpg())).json.id, aa = (await admin.put(`/students/${s1}/files/aadhaar`, jpg())).json.id, other = (await admin.put(`/students/${s2}/files/photo`, jpg())).json.id, s = await login(aad(1), { dob: '2011-05-15' })
     expect([(await s.get('/files/' + ph)).status, (await s.get('/files/' + aa)).status, (await s.get('/files/' + other)).status]).toEqual([200, 404, 404]); expect([(await t1.get('/files/' + ph)).status, (await t1.get('/files/' + aa)).status, (await t1.get('/files/' + other)).status]).toEqual([200, 404, 404]); expect((await admin.get('/files/' + aa)).status).toBe(200)
   })
-  it('a new photo removes the old one', async () => { const a = (await admin.put(`/students/${s2}/files/photo`, jpg())).json.id; await admin.put(`/students/${s2}/files/photo`, jpg(3000)); expect((await admin.get('/files/' + a)).status).toBe(404); expect((await w.env.FILES.list({ prefix: `photo/${s2}-` })).objects.length).toBe(1) })
+  it('a new photo removes the old one', async () => { const a = (await admin.put(`/students/${s2}/files/photo`, jpg())).json.id; await admin.put(`/students/${s2}/files/photo`, jpg(3000)); expect((await admin.get('/files/' + a)).status).toBe(404); expect((await w.env.FILES!.list({ prefix: `photo/${s2}-` })).objects.length).toBe(1) })
 })
 
 describe('batches and log', () => {

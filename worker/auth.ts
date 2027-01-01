@@ -1,20 +1,22 @@
-import { and, eq, gt, lt, ne, sql } from 'drizzle-orm'
+import { and, eq, gt, lt, ne, type SQL } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { createMiddleware } from 'hono/factory'
 import { digits, isDate, newKey, setup } from '../shared/rules.ts'
+import { countTry } from './tries.ts'
 import { type App, type Ctx, db, Problem, type Role, type User } from './env.ts'
 import { academicSessions, audit, logins, loginTries, staff, students } from './schema.ts'
 import { keyed, passHash, random, same, sha } from './secrets.ts'
 
-const DAY = 86400_000, LOCK = 15 * 60_000, TRIES = 5, TRIES_PER_NETWORK = 100
-const COOKIE = 'vk_login'
+const DAY = 86400_000, TRIES = 5, TRIES_PER_NETWORK = 100
+export const COOKIE = 'vk_login'
 
-export const note = (c: Ctx, action: string, entity: string, entityId: number | null, detail = '') =>
+export const note = (c: Ctx, action: string, entity: string, entityId: number | SQL<number> | null, detail = '') =>
   db(c).insert(audit).values({ actor: `${c.var.user.role}:${c.var.user.id} ${c.var.user.name}`, action, entity, entityId, detail })
 
 /** Reads the login cookie. Every other route runs behind this. */
 export const signedIn = createMiddleware<App>(async (c, next) => {
+  if (c.var.user) return next() // /my/online also passes /my
   const t = getCookie(c, COOKIE)
   const row = t && (await db(c).select({ l: logins, st: staff, s: students }).from(logins).leftJoin(staff, eq(staff.id, logins.staffId)).leftJoin(students, eq(students.id, logins.studentId))
     .where(and(eq(logins.tokenHash, await sha(t)), gt(logins.expiresAt, Date.now()))).get())
@@ -41,15 +43,9 @@ async function start(c: Ctx, who: { staffId?: number; studentId?: number }) {
   setCookie(c, COOKIE, t, { httpOnly: true, sameSite: 'Strict', path: '/', secure: new URL(c.req.url).protocol === 'https:', maxAge: days * 86400 })
 }
 
-const locked = () => new Problem(429, 'Too many wrong tries. Wait 15 minutes|कई बार गलत हुआ। 15 मिनट रुकें')
-/** Counts the try before checking it, so many tries sent together cannot slip through. */
-async function countTry(c: Ctx, key: string, max: number) {
-  const now = Date.now()
-  const r = await db(c).insert(loginTries).values({ key, count: 1, resetAt: now + LOCK }).onConflictDoUpdate({
-    target: loginTries.key, set: { count: sql`case when ${loginTries.resetAt} < ${now} then 1 else ${loginTries.count} + 1 end`, resetAt: sql`case when ${loginTries.resetAt} < ${now} then ${now + LOCK} else ${loginTries.resetAt} end` },
-  }).returning().get()
-  if (r.count > max) throw locked()
-}
+const device = (ua: string) => (/iPhone|iPad/.exec(ua)?.[0] ?? (/Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '–'))
+/** Lets a student try again at once. The office uses it after checking who is asking. */
+export const unlock = async (env: Ctx['env'], ids: string[]) => (await Promise.all(ids.map(i => keyed(env, 'try', i)))).flatMap(k => ['id:' + k, 'day:id:' + k])
 
 export const auth = new Hono<App>()
 
@@ -65,11 +61,17 @@ auth.post('/login', async c => {
   const forget = () => db(c).delete(loginTries).where(eq(loginTries.key, who))
   if (mail && key) {
     const u = await db(c).select().from(staff).where(eq(staff.email, raw)).get()
-    if (u?.active && same(await passHash(c.env, u.salt, key), u.passHash)) { await forget(); await start(c, { staffId: u.id }); return c.json({ role: u.role }) }
+    if (u?.active && same(await passHash(c.env, u.salt, key), u.passHash)) {
+      await forget(); await start(c, { staffId: u.id })
+      await db(c).insert(audit).values({ actor: `${u.role}:${u.id} ${u.name}`, action: 'login', entity: 'staff', entityId: u.id, detail: device(c.req.header('user-agent') ?? '') })
+      return c.json({ role: u.role })
+    }
   }
   if (dob) {
+    // A date of birth can be guessed, so one student gets only twenty tries a day.
+    await countTry(c, 'day:' + who, 20, DAY)
     const s = await db(c).select().from(students).where(mail ? eq(students.email, raw) : eq(students.aadhaarHash, await keyed(c.env, 'aadhaar', aad))).get()
-    if (s && s.dob === dob) { await forget(); await start(c, { studentId: s.id }); return c.json({ role: 'student' }) }
+    if (s && s.dob === dob) { await forget(); await db(c).delete(loginTries).where(eq(loginTries.key, 'day:' + who)); await start(c, { studentId: s.id }); return c.json({ role: 'student' }) }
   }
   throw wrong
 })
@@ -82,7 +84,7 @@ auth.post('/setup', async c => {
   const salt = random(16), y = new Date(Date.now() + 5.5 * 3600_000), first = y.getUTCMonth() >= 3 ? y.getUTCFullYear() : y.getUTCFullYear() - 1
   const [[u]] = await db(c).batch([
     db(c).insert(staff).values({ role: 'owner', name: v.name, email: v.email, salt, passHash: await passHash(c.env, salt, v.key), mustChange: false }).returning({ id: staff.id }),
-    db(c).insert(academicSessions).values({ name: `${first}–${String(first + 1).slice(2)}`, startsOn: `${first}-04-01`, endsOn: `${first + 1}-03-31`, current: true }).onConflictDoNothing(),
+    db(c).insert(academicSessions).values({ name: `${first}–${String(first + 1).slice(2)}`, startsOn: '2015-04-01', endsOn: '2099-03-31', current: true }).onConflictDoNothing(),
   ])
   await start(c, { staffId: u.id })
   return c.json({ role: 'owner' })
@@ -92,6 +94,13 @@ auth.post('/logout', async c => {
   const t = getCookie(c, COOKIE)
   if (t) await db(c).delete(logins).where(eq(logins.tokenHash, await sha(t)))
   deleteCookie(c, COOKIE, { path: '/' })
+  return c.json({ ok: true })
+})
+/** Everyone who is logged in as this person, except this browser. */
+auth.post('/others', signedIn, async c => {
+  const u = c.var.user
+  if (u.role === 'student') throw new Problem(403, 'You cannot open this|आप यह नहीं खोल सकते')
+  await db(c).delete(logins).where(and(eq(logins.staffId, u.id), ne(logins.tokenHash, await sha(getCookie(c, COOKIE)!))))
   return c.json({ ok: true })
 })
 auth.get('/me', signedIn, c => { const { role, id, name, mustChange, active }: User = c.var.user; return c.json({ role, id, name, mustChange, active }) })

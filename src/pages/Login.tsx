@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react'
-import { digits, passwordError, readDate, spaced, stretch, suggestEmail } from '../../shared/rules.ts'
+import { typeDate, digits, passwordError, readDate, spaced, stretch, suggestEmail } from '../../shared/rules.ts'
 import { api, ApiError } from '../api.ts'
 import { LangButton, useT } from '../lang.tsx'
 import type { Me } from '../types.ts'
@@ -26,7 +26,7 @@ export function Login({ onIn }: { onIn: () => Promise<unknown> }) {
     else if (num && digits(id).length !== 12) e.id = `Aadhaar has 12 digits. You wrote ${digits(id).length}|आधार में 12 अंक होते हैं। आपने ${digits(id).length} लिखे`
     else if (!num && !id.includes('@')) e.id = 'Write the full email, like name@gmail.com|पूरा ईमेल लिखें, जैसे name@gmail.com'
     if (!secret) e.secret = 'Write your password or date of birth|पासवर्ड या जन्मतिथि लिखें'
-    else if (num && !readDate(secret)) e.secret = 'Write the date of birth like 15/05/2011|जन्मतिथि ऐसे लिखें: 15/05/2011'
+    else if (num && !readDate(secret)) e.secret = 'Write the date of birth as DDMMYYYY, like 15052011|जन्मतिथि DDMMYYYY में लिखें, जैसे 15052011'
     setWrong(''); if (Object.keys(e).length) return s.fail(e)
     const mail = id.trim().toLowerCase()
     await s.run(async () => {
@@ -37,10 +37,10 @@ export function Login({ onIn }: { onIn: () => Promise<unknown> }) {
   }
   return <Frame><h1 className="mb-6">{t('Log in', 'लॉगिन करें')}</h1>
     <Form save={s} onSubmit={enter} submit={t('Log in', 'लॉगिन करें')}>
-      <Field label={t('Email or Aadhaar number', 'ईमेल या आधार नंबर')} value={id} error={s.errors.id} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus count={num ? 12 : undefined} onChange={v => { s.clear('id'); setWrong(''); setId(/^[\d\s]+$/.test(v) ? spaced(v) : v) }}
+      <Field label={t('Email or Aadhaar number', 'ईमेल या आधार नंबर')} value={id} error={s.errors.id} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus count={num ? 12 : undefined} onBlur={() => { if (num) setSecret(typeDate(secret)) }} onChange={v => { s.clear('id'); setWrong(''); setId(/^[\d\s]+$/.test(v) ? spaced(v) : v) }}
         hint={fix && <button type="button" className="font-semibold text-blue" onClick={() => setId(fix)}>{t('Did you mean', 'क्या आप लिखना चाहते थे')} {fix}?</button>} />
-      <Field label={num ? t('Date of birth', 'जन्मतिथि') : t('Password or date of birth', 'पासवर्ड या जन्मतिथि')} value={secret} error={s.errors.secret} type={show ? 'text' : 'password'} inputMode={num ? 'numeric' : undefined} autoComplete="current-password" onChange={v => { s.clear('secret'); setWrong(''); setSecret(v) }} side={<Peek on={show} flip={() => setShow(!show)} />}
-        hint={t('Students: write the date of birth like 15/05/2011', 'छात्र: जन्मतिथि ऐसे लिखें: 15/05/2011')} />
+      <Field label={num ? t('Date of birth', 'जन्मतिथि') : t('Password or date of birth', 'पासवर्ड या जन्मतिथि')} value={secret} error={s.errors.secret} type={show ? 'text' : 'password'} inputMode={num ? 'numeric' : undefined} autoComplete="current-password" onChange={v => { s.clear('secret'); setWrong(''); setSecret(num ? typeDate(v) : v) }} side={<Peek on={show} flip={() => setShow(!show)} />}
+        hint={t('Students: write the date of birth as DDMMYYYY, like 15052011', 'छात्र: जन्मतिथि DDMMYYYY में लिखें, जैसे 15052011')} />
       {wrong && <p role="alert" className="pop rounded-xl bg-badb px-4 py-3 font-medium text-bad">{t(wrong)}</p>}
     </Form>
     <p className="mt-6 text-sm text-mut">{t('Cannot log in? Contact the office.', 'लॉगिन नहीं हो रहा? कार्यालय से मिलें।')}</p></Frame>
@@ -59,7 +59,7 @@ export function NewPassword({ me, first, onDone }: { me: Me; first?: boolean; on
     <div className="max-w-md"><Form save={s} onSubmit={save} submit={t('Save password', 'पासवर्ड सेव करें')}>
       <Field label={t('Your email', 'आपका ईमेल')} type="email" autoComplete="username" value={f.email} error={s.errors.email} onChange={up('email')} />
       <Field label={first ? t('Password given to you', 'आपको मिला पासवर्ड') : t('Old password', 'पुराना पासवर्ड')} type={type} autoComplete="current-password" value={f.old} error={s.errors.old} onChange={up('old')} side={<Peek on={show} flip={() => setShow(!show)} />} />
-      <Field label={t('New password', 'नया पासवर्ड')} type={type} autoComplete="new-password" value={f.password} error={s.errors.password} check={passwordError} onChange={up('password')} hint={t('At least 10 letters', 'कम से कम 10 अक्षर')} />
+      <Field label={t('New password', 'नया पासवर्ड')} type={type} autoComplete="new-password" value={f.password} error={s.errors.password} check={passwordError} onChange={up('password')} hint={t('At least 6, with a letter in it', 'कम से कम 6, जिसमें एक अक्षर हो')} />
       <Field label={t('New password again', 'नया पासवर्ड फिर से')} type={type} autoComplete="new-password" value={f.again} error={s.errors.again} check={v => v === f.password ? null : 'The two passwords are different|दोनों पासवर्ड अलग हैं'} onChange={up('again')} />
     </Form></div></>
 }
@@ -68,5 +68,5 @@ export function Setup({ onIn }: { onIn: () => Promise<unknown> }) {
   const save = async () => { const p = passwordError(f.password); if (p) return s.fail({ password: p }); if (await s.run(async () => api('/setup', 'POST', { setupKey: f.setupKey, name: f.name, email: f.email, key: await stretch(f.password, f.email) }))) await onIn() }
   return <Frame><h1 className="mb-6">{t('First setup', 'पहली बार')}</h1><Form save={s} onSubmit={save} submit={t('Make account', 'खाता बनाएँ')}>
     <Field label={t('Setup key', 'Setup key')} type="password" autoComplete="off" value={f.setupKey} error={s.errors.setupKey} onChange={up('setupKey')} /><Field label={t('Name', 'नाम')} value={f.name} error={s.errors.name} onChange={up('name')} />
-    <Field label={t('Email', 'ईमेल')} type="email" value={f.email} error={s.errors.email} onChange={up('email')} /><Field label={t('Password', 'पासवर्ड')} type="password" autoComplete="new-password" value={f.password} error={s.errors.password} check={passwordError} onChange={up('password')} hint={t('At least 10 letters', 'कम से कम 10 अक्षर')} /></Form></Frame>
+    <Field label={t('Email', 'ईमेल')} type="email" value={f.email} error={s.errors.email} onChange={up('email')} /><Field label={t('Password', 'पासवर्ड')} type="password" autoComplete="new-password" value={f.password} error={s.errors.password} check={passwordError} onChange={up('password')} hint={t('At least 6, with a letter in it', 'कम से कम 6, जिसमें एक अक्षर हो')} /></Form></Frame>
 }

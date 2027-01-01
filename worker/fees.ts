@@ -1,9 +1,10 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, type SQL, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { addMonth, cancelForm, chargeForm, DUE_DAY, feePlanForm, isDate, months, payForm, refundForm, sumOff, today, waiveForm } from '../shared/rules.ts'
+import { addMonth, cancelForm, chargeForm, DUE_DAY, feePlanForm, isDate, months, payForm, refundForm, sumOff, today, waiveForm, yearEnd, yearName } from '../shared/rules.ts'
 import { note, only } from './auth.ts'
-import { type App, type Ctx, db, notFound, Problem } from './env.ts'
-import { academicSessions, batches, charges, enrolments, feeChanges, feePlans, paymentLines, payments, settings, staff, students } from './schema.ts'
+import { fillSounds, soundsLike } from './find.ts'
+import { type App, type Ctx, db, notFound, Problem, doneUpTo, setDone } from './env.ts'
+import { batches, charges, enrolments, feeChanges, feePlans, paymentLines, payments, settings, staff, students } from './schema.ts'
 
 const num = (v: string | undefined) => { const n = Number(v); if (!Number.isInteger(n) || n < 1) throw notFound(); return n }
 const thisMonth = () => today().slice(0, 7)
@@ -16,13 +17,20 @@ export const monthCharges = (c: Ctx, student: number | SQL | null, from: string,
   with recursive m(x) as (select ${from} where ${from} <= ${to} union all select strftime('%Y-%m', x || '-01', '+1 month') from m where x < ${to})
   select null, p.student_id, p.session_id, 'month', m.x, '', max(p.start_on, m.x || ${'-' + DUE_DAY}),
     case when m.x = substr(p.start_on, 1, 7) then p.first_month else coalesce((select h.amount from fee_changes h where h.plan_id = p.id and h.from_month <= m.x order by h.from_month desc limit 1), p.amount) end, 0, 0, ''
-  from fee_plans p join students s on s.id = p.student_id join academic_sessions a on a.id = p.session_id join m on m.x >= p.fee_from and m.x <= substr(a.ends_on, 1, 7)
+  from fee_plans p join students s on s.id = p.student_id join m on m.x >= p.fee_from
   where p.type = 'month' and ${student === null ? sql`s.active = 1` : sql`s.id = ${student}`}`).onConflictDoNothing()
+
+/** Takes away unpaid fees. A row that once had a cancelled payment cannot be removed, so it is waived instead. */
+export const dropCharges = (c: Ctx, w: SQL | undefined, reason: string) => { const q = db(c), open = and(w, eq(charges.paid, 0)); return [q.delete(charges).where(and(open, sql`not exists (select 1 from payment_lines l where l.charge_id = charges.id)`)), q.update(charges).set({ waived: sql`amount`, reason }).where(open)] as const }
+/** How far ahead a fee can be paid or planned: eleven months after this one. */
+const FAR = () => addMonth(thisMonth(), 11)
 
 /** Adds new months the first time anyone opens a fee page in that month, so no timer has to run. */
 export async function upToDate(c: Ctx) {
-  const now = thisMonth(), done = (await db(c).select().from(settings).where(eq(settings.key, 'feesUpTo')).get())?.value
-  if (done && done >= now) return
+  const now = thisMonth()
+  if (doneUpTo(c, 'fees') >= now) return
+  const done = (await db(c).select().from(settings).where(eq(settings.key, 'feesUpTo')).get())?.value
+  if (done && done >= now) return setDone(c, 'fees', done)
   const from = done ? addMonth(done) : (await db(c).select({ m: sql<string | null>`min(fee_from)` }).from(feePlans).get())?.m ?? now
   await db(c).batch([monthCharges(c, null, from, now), db(c).insert(settings).values({ key: 'feesUpTo', value: now }).onConflictDoUpdate({ target: settings.key, set: { value: now } })])
 }
@@ -40,30 +48,30 @@ export function firstCharges(c: Ctx, studentId: SQL<number>, sessionId: number, 
 
 /* ---- reading ---- */
 /** Nobody but the owner may learn that an owner exists. */
-const nameFor = (c: Ctx, role: string | null, name: string | null) => c.var.user.role === 'student' ? null : role === 'owner' && c.var.user.role !== 'owner' ? 'Office' : name
+export const nameFor = (c: Ctx, role: string | null, name: string | null) => c.var.user.role === 'student' ? null : role === 'owner' && c.var.user.role !== 'owner' ? 'Office' : name
 
 /** A student's whole fee account. The student and the office read the same numbers. */
 export async function account(c: Ctx, id: number) {
   await upToDate(c)
-  const s = await db(c).select({ id: students.id, name: students.name, father: students.father, mobile: students.mobile, booklet: students.booklet, active: students.active }).from(students).where(eq(students.id, id)).get()
-  if (!s) throw notFound()
-  const [list, pays, lines, [plan], codes] = await db(c).batch([
+  const [[s], list, pays, lines, [plan], codes, changes] = await db(c).batch([
+    db(c).select({ id: students.id, no: students.roll, name: students.name, father: students.father, mobile: students.mobile, booklet: students.booklet, active: students.active, photo: sql<number | null>`(select id from files where files.student_id = students.id and files.kind = 'photo')`.as('photo') }).from(students).where(eq(students.id, id)),
     db(c).select().from(charges).where(eq(charges.studentId, id)).orderBy(asc(charges.dueOn), asc(charges.id)),
     db(c).select({ id: payments.id, paidOn: payments.paidOn, method: payments.method, amount: payments.amount, receipt: payments.receipt, book: payments.book, batch: payments.batch, note: payments.note, refundOf: payments.refundOf, cancelledAt: payments.cancelledAt, cancelReason: payments.cancelReason, by: staff.name, role: staff.role })
       .from(payments).innerJoin(staff, eq(staff.id, payments.staffId)).where(eq(payments.studentId, id)).orderBy(desc(payments.paidOn), desc(payments.id)),
     db(c).select({ paymentId: paymentLines.paymentId, chargeId: paymentLines.chargeId, sum: paymentLines.amount }).from(paymentLines).innerJoin(payments, eq(payments.id, paymentLines.paymentId)).where(eq(payments.studentId, id)),
-    db(c).select({ planId: feePlans.id, type: feePlans.type, amount: feePlans.amount, first: feePlans.firstMonth, startOn: feePlans.startOn, feeFrom: feePlans.feeFrom, sessionId: feePlans.sessionId, endsOn: academicSessions.endsOn, session: academicSessions.name }).from(feePlans).innerJoin(academicSessions, eq(academicSessions.id, feePlans.sessionId)).where(eq(feePlans.studentId, id)).orderBy(desc(feePlans.id)).limit(1),
-    db(c).select({ code: batches.code }).from(enrolments).innerJoin(batches, eq(batches.id, enrolments.batchId)).where(and(eq(enrolments.studentId, id), isNull(enrolments.endOn))),
+    db(c).select({ planId: feePlans.id, type: feePlans.type, amount: feePlans.amount, first: feePlans.firstMonth, startOn: feePlans.startOn, feeFrom: feePlans.feeFrom, sessionId: feePlans.sessionId }).from(feePlans).where(eq(feePlans.studentId, id)).orderBy(desc(feePlans.id)).limit(1),
+    db(c).select({ code: batches.code, className: batches.className, subjects: sql<string | null>`(select group_concat(x.subject, ', ') from batch_subjects x where x.batch_id = batches.id)`.as('subjects') }).from(enrolments).innerJoin(batches, eq(batches.id, enrolments.batchId)).where(and(eq(enrolments.studentId, id), isNull(enrolments.endOn))),
+    db(c).select().from(feeChanges).where(sql`${feeChanges.planId} = (select max(p.id) from fee_plans p where p.student_id = ${id})`).orderBy(desc(feeChanges.fromMonth)),
   ])
-  const changes = plan ? await db(c).select().from(feeChanges).where(eq(feeChanges.planId, plan.planId)).orderBy(desc(feeChanges.fromMonth)) : []
+  if (!s) throw notFound()
   const feeIn = (m: string) => plan && m === plan.startOn.slice(0, 7) ? plan.first : changes.find(h => h.fromMonth <= m)?.amount ?? plan?.amount ?? 0
-  const have = new Set(list.map(x => x.month)), now = thisMonth(), last = plan?.endsOn.slice(0, 7) ?? now
+  const have = new Set(list.map(x => x.month)), now = thisMonth(), last = FAR()
   // Months that are not due yet, but can be paid early.
   const ahead = plan?.type === 'month' && s.active ? months(plan.feeFrom > now ? plan.feeFrom : addMonth(now), last).filter(m => !have.has(m) && feeIn(m) > 0).map(month => ({ month, amount: feeIn(month), dueOn: `${month}-${DUE_DAY}` })) : []
   const office = c.var.user.role !== 'student', t = today()
   return {
-    student: { ...s, no: 100 + s.id, booklet: s.booklet ?? '', batches: codes.map(b => b.code).join(' + ') },
-    plan: plan ? { type: plan.type, amount: plan.type === 'month' ? feeIn(last < now ? last : now < plan.feeFrom ? plan.feeFrom : now === plan.startOn.slice(0, 7) ? addMonth(now) : now) : plan.amount, session: plan.session, endsOn: plan.endsOn, next: plan.type === 'month' ? changes.findLast(h => h.fromMonth > now) ?? null : null } : null,
+    student: { ...s, booklet: s.booklet ?? '', batches: codes.map(b => b.code).join(' + '), className: codes.map(b => b.className).filter(Boolean).join(' + '), subjects: [...new Set(codes.flatMap(b => b.subjects?.split(', ') ?? []))].join(', ') },
+    plan: plan ? { type: plan.type, amount: plan.type === 'month' ? feeIn(now < plan.feeFrom ? plan.feeFrom : now === plan.startOn.slice(0, 7) ? addMonth(now) : now) : plan.amount, session: yearName(today()), endsOn: yearEnd(today()), startOn: plan.startOn, next: plan.type === 'month' ? changes.findLast(h => h.fromMonth > now) ?? null : null } : null,
     due: list.reduce((n, x) => n + (x.dueOn <= t ? x.amount - x.waived - x.paid : 0), 0), paid: pays.reduce((n, p) => n + (p.cancelledAt ? 0 : p.amount), 0),
     charges: list.map(({ studentId: _s, sessionId: _y, reason, ...x }) => office ? { ...x, reason } : x), ahead,
     payments: pays.map(({ by, role, note, cancelReason, ...p }) => ({ ...p, by: nameFor(c, role, by), ...(office ? { note, cancelReason } : {}), lines: lines.filter(l => l.paymentId === p.id).map(l => ({ chargeId: l.chargeId, amount: l.sum })) })),
@@ -100,18 +108,24 @@ const PAGE = 25
 feeRoutes.get('/dues', async c => {
   await upToDate(c)
   const { q = '', batch = '', show = 'due', months: m = '', kind = '', page = '1', all } = c.req.query(), term = q.trim().slice(0, 60).replace(/[%_\\]/g, ''), clear = show === 'clear', p = Math.max(1, Math.min(1000, Number(page) || 1))
+  const look = async (loose = false) => {
   const w = [sql`s.active = ${show === 'left' ? 0 : 1}`, clear ? sql`o.student_id is null` : sql`o.student_id is not null`]
-  if (term) w.push(sql`(s.name like ${`%${term}%`} or s.father like ${`%${term}%`} or s.booklet like ${`%${term}%`} or s.mobile like ${`%${term}%`} or s.id + 100 = ${Number(term) || 0})`)
+  if (term && loose) w.push(sql`s.id in (select id from students where ${soundsLike(term) ?? sql`0`})`)
+  else if (term) w.push(sql`(s.name like ${`%${term}%`} or s.father like ${`%${term}%`} or s.booklet like ${`%${term}%`} or s.mobile like ${`%${term}%`} or s.roll = ${Number(term) || 0})`)
   if (batch) w.push(sql`exists(select 1 from enrolments e where e.student_id = s.id and e.batch_id = ${num(batch)} and e.end_on is null)`)
   if (!clear && /^[1-9]$/.test(m)) w.push(m === '3' ? sql`o.months >= 3` : sql`o.months = ${+m}`)
   // Named by hand: on its own SQLite would pick an index that reads every fee ever made.
-  const base = sql`with o as (select student_id, sum(amount - waived - paid) due, sum(kind = 'month') months, min(due_on) oldest from charges indexed by charge_open where amount > waived + paid and due_on <= ${today()} ${['month', 'part', 'test', 'admission', 'old'].includes(kind) ? sql`and kind = ${kind}` : sql``} group by student_id)`
+  const base = sql`with o as (select student_id, sum(amount - waived - paid) due, sum(kind = 'month') months, min(due_on) oldest, group_concat(case when kind = 'month' then month when kind = 'other' then replace(title, ',', ' ') else kind end) what from charges indexed by charge_open where amount > waived + paid and due_on <= ${today()} ${['month', 'part', 'test', 'admission', 'old'].includes(kind) ? sql`and kind = ${kind}` : sql``} group by student_id)`
   const from = sql`from students s left join o on o.student_id = s.id where ${sql.join(w, sql` and `)}`
   const [n] = await db(c).all<{ total: number; due: number }>(sql`${base} select count(*) total, coalesce(sum(o.due), 0) due ${from}`)
-  const rows = await db(c).all(sql`${base} select s.id, s.id + 100 no, s.name, s.father, s.mobile, s.booklet, coalesce(o.due, 0) due, coalesce(o.months, 0) months, o.oldest,
+  const rows = !n.total ? [] : await db(c).all(sql`${base} select s.id, s.roll no, s.name, s.father, s.mobile, s.booklet, coalesce(o.due, 0) due, coalesce(o.months, 0) months, o.oldest, o.what,
     (select group_concat(b.code, ' + ') from enrolments e join batches b on b.id = e.batch_id where e.student_id = s.id and e.end_on is null) batches,
     (select max(x.paid_on) from payments x where x.student_id = s.id and x.cancelled_at is null and x.amount > 0) lastPaid ${from} order by o.due desc, s.name ${all ? sql`limit 3000` : sql`limit ${PAGE} offset ${(p - 1) * PAGE}`}`)
-  return c.json({ total: n.total, due: n.due, page: p, size: PAGE, rows })
+  return { total: n.total, due: n.due, page: p, size: PAGE, rows }
+  }
+  let r = await look()
+  if (!r.total && /\p{L}/u.test(term)) { await fillSounds(c); r = await look(true) }
+  return c.json(r)
 })
 
 /** The day register, in the same columns as the paper one. */
@@ -132,7 +146,7 @@ feeRoutes.get('/register', async c => {
 })
 
 /* ---- changing ---- */
-const planOf = (c: Ctx, id: number) => db(c).select({ planId: feePlans.id, type: feePlans.type, amount: feePlans.amount, feeFrom: feePlans.feeFrom, startOn: feePlans.startOn, sessionId: feePlans.sessionId, endsOn: academicSessions.endsOn }).from(feePlans).innerJoin(academicSessions, eq(academicSessions.id, feePlans.sessionId)).where(eq(feePlans.studentId, id)).orderBy(desc(feePlans.id)).limit(1).get()
+const planOf = (c: Ctx, id: number) => db(c).select({ planId: feePlans.id, type: feePlans.type, amount: feePlans.amount, feeFrom: feePlans.feeFrom, startOn: feePlans.startOn, sessionId: feePlans.sessionId }).from(feePlans).where(eq(feePlans.studentId, id)).orderBy(desc(feePlans.id)).limit(1).get()
 const MOVED = 'Fee changed'
 
 /** Changes the agreed fee from a month on. What is already paid, and older months, stay as they were. */
@@ -140,21 +154,19 @@ feeRoutes.put('/students/:id/plan', async c => {
   await upToDate(c)
   const id = num(c.req.param('id')), v = feePlanForm.parse(await c.req.json()), p = await planOf(c, id), now = thisMonth()
   if (!p) throw notFound()
-  const mine = eq(charges.studentId, id), q = db(c), noLines = sql`not exists (select 1 from payment_lines l where l.charge_id = charges.id)`
-  // A fee row that once had a cancelled payment cannot be removed, so it is waived instead.
-  const drop = (kind: 'month' | 'part', from: string) => { const w = and(mine, eq(charges.kind, kind), eq(charges.paid, 0), gte(charges.dueOn, from)); return [q.delete(charges).where(and(w, noLines)), q.update(charges).set({ waived: sql`amount`, reason: MOVED }).where(w)] as const }
+  const mine = eq(charges.studentId, id), q = db(c), parts = and(mine, eq(charges.kind, 'part'), gte(charges.dueOn, p.startOn)) /* instalments of this year's fee; older years stay */
   if (v.type === 'month') {
-    if (v.from < now || v.from > p.endsOn.slice(0, 7)) throw bad('from', 'Old months cannot be changed|पुराने महीने नहीं बदल सकते')
+    if (v.from < now || v.from > FAR()) throw bad('from', 'Old months cannot be changed|पुराने महीने नहीं बदल सकते')
     const text = `₹${v.amount} a month from ${v.from}`, save = q.insert(feeChanges).values({ planId: p.planId, fromMonth: v.from, amount: v.amount }).onConflictDoUpdate({ target: [feeChanges.planId, feeChanges.fromMonth], set: { amount: v.amount } })
     const later = q.delete(feeChanges).where(and(eq(feeChanges.planId, p.planId), sql`${feeChanges.fromMonth} > ${v.from}`)), log = note(c, 'fee.plan', 'student', id, `${p.type === 'year' ? `₹${p.amount} for the year` : 'monthly fee'} → ${text}`)
     if (p.type === 'month') await q.batch([later, save, ...(v.from <= p.startOn.slice(0, 7) ? [q.update(feePlans).set({ firstMonth: v.amount }).where(eq(feePlans.id, p.planId))] : []), q.update(charges).set({ amount: v.amount, waived: 0, reason: '' }).where(and(mine, eq(charges.kind, 'month'), gte(charges.month, v.from), eq(charges.paid, 0))), log])
-    else await q.batch([...drop('part', '0'), q.delete(feeChanges).where(eq(feeChanges.planId, p.planId)), q.update(feePlans).set({ type: 'month', amount: v.amount, firstMonth: v.amount, feeFrom: v.from }).where(eq(feePlans.id, p.planId)),
+    else await q.batch([...dropCharges(c, parts, MOVED), q.delete(feeChanges).where(eq(feeChanges.planId, p.planId)), q.update(feePlans).set({ type: 'month', amount: v.amount, firstMonth: v.amount, feeFrom: v.from }).where(eq(feePlans.id, p.planId)),
       q.update(charges).set({ amount: v.amount, waived: 0, reason: '' }).where(and(mine, eq(charges.kind, 'month'), gte(charges.month, v.from), eq(charges.paid, 0))), monthCharges(c, id, v.from, now), log])
   } else {
-    const kept = p.type === 'year' ? await q.select({ amount: charges.amount }).from(charges).where(and(mine, eq(charges.sessionId, p.sessionId), eq(charges.kind, 'part'), sql`paid > 0`)) : []
+    const kept = p.type === 'year' ? await q.select({ amount: charges.amount }).from(charges).where(and(parts, sql`paid > 0`)) : []
     const have = kept.reduce((n, x) => n + x.amount, 0) + v.parts.reduce((n, x) => n + x.amount, 0)
     if (have !== v.amount) throw bad('parts', sumOff(have, v.amount))
-    await q.batch([...drop('part', '0'), ...drop('month', p.type === 'month' ? now + '-01' : '9999'), q.update(feePlans).set({ type: 'year', amount: v.amount, firstMonth: 0 }).where(eq(feePlans.id, p.planId)),
+    await q.batch([...dropCharges(c, parts, MOVED), ...(p.type === 'month' ? dropCharges(c, and(mine, eq(charges.kind, 'month'), gte(charges.dueOn, now + '-01')), MOVED) : []), q.update(feePlans).set({ type: 'year', amount: v.amount, firstMonth: 0, ...(p.type === 'month' ? { startOn: v.parts.reduce((d, x) => x.dueOn < d ? x.dueOn : d, today()) } : {}) }).where(eq(feePlans.id, p.planId)),
       ...v.parts.map(x => q.insert(charges).values({ studentId: id, sessionId: p.sessionId, kind: 'part', ...x })), note(c, 'fee.plan', 'student', id, `→ ₹${v.amount} for the year: ${v.parts.map(x => `₹${x.amount} on ${x.dueOn}`).join(', ')}`)])
   }
   return c.json({ ok: true })
@@ -163,7 +175,7 @@ feeRoutes.put('/students/:id/plan', async c => {
 feeRoutes.post('/students/:id/charge', async c => {
   const id = num(c.req.param('id')), v = chargeForm.parse(await c.req.json()), p = await planOf(c, id)
   if (!p) throw notFound()
-  if ((v.kind === 'test' || v.kind === 'admission') && await db(c).select({ id: charges.id }).from(charges).where(and(eq(charges.studentId, id), eq(charges.sessionId, p.sessionId), eq(charges.kind, v.kind))).get()) throw bad('kind', 'This is already added for this session|यह इस सत्र में पहले से जुड़ी है', 409)
+  if ((v.kind === 'test' || v.kind === 'admission') && await db(c).select({ id: charges.id }).from(charges).where(and(eq(charges.studentId, id), eq(charges.kind, v.kind), gte(charges.dueOn, `${addMonth(v.dueOn.slice(0, 7), -6)}-01`))).get()) throw bad('kind', 'This was already added in the last 6 months|यह पिछले 6 महीने में पहले ही जुड़ चुकी है', 409)
   await db(c).batch([db(c).insert(charges).values({ studentId: id, sessionId: p.sessionId, ...v, title: v.kind === 'other' ? v.title : '' }), note(c, 'fee.add', 'student', id, `${v.title || v.kind}: ${money(v.amount)}`)])
   return c.json({ ok: true }, 201)
 })

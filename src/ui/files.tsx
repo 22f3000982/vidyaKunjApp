@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
-import { type FileKind, LIMITS } from '../../shared/rules.ts'
+import { AIM, type FileKind, LIMITS } from '../../shared/rules.ts'
 import { api } from '../api.ts'
 import { useT } from '../lang.tsx'
 import { Button, Dialog, useSave, useToast } from './kit.tsx'
+import { FaceSamples } from './samples.tsx'
 
 const blob = (c: HTMLCanvasElement, q: number) => new Promise<Blob>((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('no picture')), 'image/jpeg', q))
 const picture = async (f: Blob) => createImageBitmap(f, { imageOrientation: 'from-image' })
+/** Sharp when made smaller, and white where a PNG is see-through. */
+function paint(c: HTMLCanvasElement, from: CanvasImageSource) { const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(from, 0, 0, c.width, c.height) }
 /** Lowers quality first, then size, until the picture fits. People should never be told to shrink a photo themselves. */
 async function fit(src: HTMLCanvasElement, max: number) {
   let c = src
   for (;;) {
     for (const q of [0.85, 0.75, 0.65, 0.55]) { const b = await blob(c, q); if (b.size <= max) return b }
-    const n = document.createElement('canvas'); n.width = Math.round(c.width * 0.8); n.height = Math.round(c.height * 0.8); n.getContext('2d')!.drawImage(c, 0, 0, n.width, n.height); c = n
+    const n = document.createElement('canvas'); n.width = Math.round(c.width * 0.8); n.height = Math.round(c.height * 0.8); paint(n, c); c = n
   }
 }
 const W = 350, H = 450
@@ -32,7 +35,8 @@ export function PhotoDialog({ to, onDone, onClose }: { to: string; onDone: () =>
     {img && <><canvas ref={canvas} width={W} height={H} aria-label={t('Drag the photo to move it', 'फोटो को खिसकाएँ')} className="w-60 cursor-grab touch-none rounded-xl border border-line active:cursor-grabbing" onPointerDown={e => { grab.current = [e.clientX, e.clientY]; e.currentTarget.setPointerCapture(e.pointerId) }} onPointerUp={() => { grab.current = null }}
       onPointerMove={e => { if (!grab.current) return; const k = W / e.currentTarget.clientWidth; at.current.x += (e.clientX - grab.current[0]) * k; at.current.y += (e.clientY - grab.current[1]) * k; grab.current = [e.clientX, e.clientY]; draw() }} />
       <label className="grid w-60 gap-1 text-sm font-semibold">{t('Zoom', 'ज़ूम')}<input type="range" min="1" max="4" step="0.02" value={zoom} onChange={e => setZ(+e.target.value)} className="h-11 accent-btn" /></label>
-      <Button kind="main" busy={save.busy} onClick={async () => { if (await save.run(async () => api(to, 'PUT', await fit(canvas.current!, LIMITS.photo)))) { toast(t('Photo saved', 'फोटो सेव हुई')); onDone(); onClose() } }}>{t('Use this photo', 'यही फोटो लगाएँ')}</Button></>}
+      <Button kind="main" busy={save.busy} onClick={async () => { if (await save.run(async () => api(to, 'PUT', await fit(canvas.current!, AIM.photo)))) { toast(t('Photo saved', 'फोटो सेव हुई')); onDone(); onClose() } }}>{t('Use this photo', 'यही फोटो लगाएँ')}</Button></>}
+    {!img && !cam && <FaceSamples />}
     {!img && !cam && <p className="text-center text-sm text-mut">{t('The photo is cut to passport size. You can move and zoom it.', 'फोटो passport size में कटेगी। आप उसे खिसका और ज़ूम कर सकते हैं।')}</p>}
   </div></Dialog>
 }
@@ -44,7 +48,7 @@ export function PaperButton({ studentId, kind, have, onDone }: { studentId: numb
     else if (!f.type.startsWith('image/')) return toast(t('Choose a picture or a PDF', 'तस्वीर या PDF चुनें'), 'bad')
     if (await save.run(async () => {
       let b: Blob = f
-      if (f.type !== 'application/pdf') { const i = await picture(f), k = Math.min(1, 1600 / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = i.width * k; c.height = i.height * k; c.getContext('2d')!.drawImage(i, 0, 0, c.width, c.height); b = await fit(c, LIMITS[kind]) }
+      if (f.type !== 'application/pdf') { const i = await picture(f), k = Math.min(1, 1600 / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = i.width * k; c.height = i.height * k; paint(c, i); b = await fit(c, AIM[kind]) }
       await api(`/students/${studentId}/files/${kind}`, 'PUT', b)
     })) { toast(t('Saved', 'सेव हुआ')); onDone() }
   }

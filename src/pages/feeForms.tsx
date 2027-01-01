@@ -4,13 +4,12 @@ import { addMonth, bookError, cancelForm, chargeForm, errorsOf, feePlanForm, mon
 import { api, useData } from '../api.ts'
 import { day, rs, useT } from '../lang.tsx'
 import type { Account, Charge, Payment, Row } from '../types.ts'
-import { Bones, Chips, cx, Dialog, Failed, Field, Form, Select, useSave, useToast } from '../ui/kit.tsx'
+import { Bones, Chips, cx, Dialog, Face, Failed, Field, Form, Select, useSave, useToast } from '../ui/kit.tsx'
 import { left, monthName, ReceiptDialog, slipNo, useChargeName } from './money.tsx'
-import { StudentList } from './shared.tsx'
+import { Near, PickList } from './shared.tsx'
 
-const isNum = (v: string) => /^\d+$/.test(v)
-const token = () => { const b = crypto.getRandomValues(new Uint8Array(18)); return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_') }
-export const sessionEnd = (d: string) => (+d.slice(5, 7) >= 4 ? +d.slice(0, 4) + 1 : +d.slice(0, 4)) + '-03-31'
+export const isNum = (v: string) => /^\d+$/.test(v)
+export const token = () => { const b = crypto.getRandomValues(new Uint8Array(18)); return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_') }
 type Part = { dueOn: string; amount: string }
 export const makeParts = (total: string, n: number, first: string, last: string): Part[] => isNum(total) && +total > 0 ? splitParts(+total, n, first, last).map(p => ({ dueOn: p.dueOn, amount: String(p.amount) })) : []
 
@@ -54,8 +53,8 @@ function PayBox({ a, next, onClose, onSaved, onStale }: { a: Account; next: { bo
   const line = (i: Item) => { const on = i.key in pick; return <li key={i.key} className="grid grid-cols-[1fr_112px] items-start gap-3 py-2"><label className="flex min-h-11 cursor-pointer items-center gap-3"><input type="checkbox" checked={on} onChange={() => { const p = { ...pick }; if (on) delete p[i.key]; else p[i.key] = String(i.open); change(p) }} className="size-5 flex-none accent-btn" /><span><b>{i.name}</b><span className="block text-sm text-mut">{rs(i.open)} {i.dueOn <= now ? t('due', 'बाकी') : t('later', 'आगे')}</span></span></label>
     {on && <Field label="" aria-label={`${i.name} ₹`} inputMode="numeric" value={pick[i.key]} error={errAt(i.key)} check={v => !isNum(v) || +v < 1 ? 'Write an amount|राशि लिखें' : +v > i.open ? `Only ₹${i.open} is left here|यहाँ सिर्फ़ ₹${i.open} बाकी है` : null} onChange={v => { s.clear(`lines.${chosen.findIndex(c => c.key === i.key)}.amount`); change({ ...pick, [i.key]: v }) }} />}</li> }
   return <Dialog title={t('Take payment', 'फीस जमा करें')} dirty={touched && !s.busy} onClose={onClose}><Form save={s} onSubmit={save} submit={total ? t(`Save ${rs(total)}`, `${rs(total)} जमा करें`) : t('Save payment', 'जमा करें')}>
-    <p><b className="text-lg">{a.student.name}</b> <span className="text-mut">· {t('No.', 'नं.')} {a.student.no} · {a.student.father} · {a.student.batches}</span></p>
-    {!items.length ? <p className="rounded-xl bg-okb px-4 py-3 font-semibold text-ok">{t('Nothing is left to pay in this session.', 'इस सत्र में कुछ बाकी नहीं।')}</p> : <>
+    <div className="flex items-center gap-3 rounded-xl bg-soft p-3"><Face id={a.student.photo} name={a.student.name} tall /><div className="min-w-0"><b className="block text-lg leading-tight break-words">{a.student.name}</b><span className="block break-words">{t('Father', 'पिता')}: <b>{a.student.father}</b></span><span className="block text-sm text-mut">{t('Roll no.', 'रोल नं.')} {a.student.no} · {a.student.batches || '–'}</span></div></div>
+    {!items.length ? <p className="rounded-xl bg-okb px-4 py-3 font-semibold text-ok">{t('Nothing is left to pay.', 'कुछ बाकी नहीं है।')}</p> : <>
       <Field must autoFocus label={t('Amount received (₹)', 'मिली राशि (₹)')} inputMode="numeric" value={got} error={s.errors.got} check={v => !isNum(v) ? 'Write the amount in numbers|राशि अंकों में लिखें' : +v > all ? `₹${all} is all that can be paid now|अभी कुल ₹${all} ही जमा हो सकता है` : null} onChange={v => { s.clear('got'); setTouched(true); setGot(v); setPick(isNum(v) ? fill(+v) : {}) }} hint={t('It fills the oldest dues first. You can change it below.', 'सबसे पुराना बकाया पहले भरता है। नीचे बदल सकते हैं।')} />
       <div>{due.length > 0 && <ul className="divide-y divide-line border-y border-line">{due.map(line)}</ul>}
         {later.length > 0 && <details open={!due.length || later.some(i => i.key in pick) || undefined}><summary className="min-h-11 content-center font-semibold text-blue">{t('Pay later months now', 'आगे के महीने अभी जमा करें')}</summary><ul className="divide-y divide-line">{later.map(line)}</ul></details>}</div>
@@ -66,14 +65,15 @@ function PayBox({ a, next, onClose, onSaved, onStale }: { a: Account; next: { bo
 
 /** Finds a student first, then takes the payment. */
 export function QuickPay({ onClose, onDone }: { onClose: () => void; onDone?: () => void }) {
-  const t = useT(), [q, setQ] = useState(''), [term, setTerm] = useState(''), [id, setId] = useState(0), d = useData<{ rows: Row[] }>(term.length > 1 ? '/students?q=' + encodeURIComponent(term) : null)
+  const t = useT(), [q, setQ] = useState(''), [term, setTerm] = useState(''), [id, setId] = useState(0), d = useData<{ near?: boolean; rows: Row[] }>(term.length > 1 ? '/students?due=1&q=' + encodeURIComponent(term) : null)
   useEffect(() => { const x = setTimeout(() => setTerm(q.trim()), 250); return () => clearTimeout(x) }, [q])
   if (id) return <PayDialog id={id} onClose={onClose} onDone={onDone} />
-  return <Dialog title={t('Take payment', 'फीस जमा करें')} onClose={onClose}><div className="grid gap-4"><Field autoFocus type="search" label={t('Which student?', 'कौन सा छात्र?')} placeholder={t('Name, number, booklet or mobile', 'नाम, नंबर, बुकलेट या मोबाइल')} value={q} onChange={setQ} />
-    {term.length > 1 && (d.error ? <Failed error={d.error} retry={d.reload} /> : !d.data ? <Bones rows={3} /> : d.data.rows.length ? <StudentList rows={d.data.rows.slice(0, 8)} onPick={setId} /> : <p className="text-mut">{t('No student matches this.', 'ऐसा कोई छात्र नहीं मिला।')}</p>)}</div></Dialog>
+  return <Dialog title={t('Take payment', 'फीस जमा करें')} onClose={onClose}><div className="grid gap-4"><Field autoFocus type="search" label={t('Which student?', 'कौन सा छात्र?')} placeholder={t('Name, roll no. or mobile', 'नाम, रोल नं. या मोबाइल')} value={q} onChange={setQ} />
+    {term.length > 1 && (d.error ? <Failed error={d.error} retry={d.reload} /> : !d.data ? <Bones rows={3} /> : d.data.rows.length ? <div className={cx('grid gap-3 transition-opacity', d.stale && 'pointer-events-none opacity-50')}><Near on={d.data.near} /><PickList rows={d.data.rows.slice(0, 10)} onPick={r => setId(r.id)} /></div> : <p className="text-mut">{t('No student matches this.', 'ऐसा कोई छात्र नहीं मिला।')}</p>)}</div></Dialog>
 }
 
-function Small({ title, submit, first, check, send, onClose, onDone, children }: { title: string; submit: string; first: Record<string, string>; check: (f: Record<string, string>) => { success: boolean; error?: any }; send: (f: Record<string, string>) => Promise<unknown>; onClose: () => void; onDone: () => void; children: (f: Record<string, string>, up: (k: string) => (v: string) => void, e: Record<string, string>) => ReactNode }) {
+/** A small form in a window: checks, sends, says Saved and closes. */
+export function Small({ title, submit, first, check, send, onClose, onDone, children }: { title: string; submit: string; first: Record<string, string>; check: (f: Record<string, string>) => { success: boolean; error?: any }; send: (f: Record<string, string>) => Promise<unknown>; onClose: () => void; onDone: () => void; children: (f: Record<string, string>, up: (k: string) => (v: string) => void, e: Record<string, string>) => ReactNode }) {
   const t = useT(), toast = useToast(), s = useSave(), [f, set] = useState(first), up = (k: string) => (v: string) => { s.clear(k); set(o => ({ ...o, [k]: v })) }
   return <Dialog title={title} dirty={JSON.stringify(f) !== JSON.stringify(first) && !s.busy} onClose={onClose}><Form save={s} submit={submit} onSubmit={async () => { const r = check(f); if (!r.success) return s.fail(errorsOf(r.error)); if (await s.run(() => send(f))) { toast(t('Saved', 'सेव हुआ')); onDone(); onClose() } }}>{children(f, up, s.errors)}</Form></Dialog>
 }
@@ -103,8 +103,8 @@ export function RefundDialog({ p, onClose, onDone }: { p: Payment } & Done) {
     <Chips value={f.method} onChange={up('method')} items={[['cash', t('Cash', 'नकद')], ['qr', 'QR']]} /><Field must label={t('Date', 'तारीख')} type="date" max={today()} value={f.paidOn} error={e.paidOn} onChange={up('paidOn')} /><Field must label={t('Reason', 'कारण')} value={f.reason} error={e.reason} onChange={up('reason')} /></>}</Small>
 }
 export function PlanDialog({ a, onClose, onDone }: { a: Account } & Done) {
-  const t = useT(), toast = useToast(), s = useSave(), p = a.plan!, now = today().slice(0, 7), last = p.endsOn.slice(0, 7), opts = months(now, last), kept = a.charges.filter(c => c.kind === 'part' && c.paid > 0), keptSum = kept.reduce((n, c) => n + c.amount, 0)
-  const [f, set] = useState({ type: p.type as 'month' | 'year', amount: String(p.amount), from: opts.includes(addMonth(now)) ? addMonth(now) : opts[0] ?? now }), [parts, setParts] = useState<Part[]>(() => p.type === 'year' ? a.charges.filter(c => c.kind === 'part' && !c.paid && c.waived < c.amount).map(c => ({ dueOn: c.dueOn, amount: String(c.amount) })) : [])
+  const t = useT(), toast = useToast(), s = useSave(), p = a.plan!, now = today().slice(0, 7), last = p.endsOn.slice(0, 7), opts = months(now, last), kept = a.charges.filter(c => c.kind === 'part' && c.paid > 0 && p.type === 'year' && c.dueOn >= p.startOn), keptSum = kept.reduce((n, c) => n + c.amount, 0)
+  const [f, set] = useState({ type: p.type as 'month' | 'year', amount: String(p.amount), from: opts.includes(addMonth(now)) ? addMonth(now) : opts[0] ?? now }), [parts, setParts] = useState<Part[]>(() => p.type === 'year' ? a.charges.filter(c => c.kind === 'part' && !c.paid && c.waived < c.amount && c.dueOn >= p.startOn).map(c => ({ dueOn: c.dueOn, amount: String(c.amount) })) : [])
   const rest = isNum(f.amount) ? String(Math.max(0, +f.amount - keptSum)) : '', remake = (amount: string, n = parts.length || 3) => setParts(isNum(amount) ? makeParts(String(Math.max(0, +amount - keptSum)), n, today(), p.endsOn) : [])
   const save = async () => { const b = { ...f, parts: f.type === 'year' ? parts : [] }, r = feePlanForm.safeParse(b); if (!r.success) return s.fail(errorsOf(r.error)); if (await s.run(() => api(`/fees/students/${a.student.id}/plan`, 'PUT', b))) { toast(t('Fee changed', 'फीस बदल गई')); onDone(); onClose() } }
   return <Dialog title={t('Change fee', 'फीस बदलें')} onClose={onClose}><Form save={s} submit={t('Change fee', 'फीस बदलें')} onSubmit={save}>

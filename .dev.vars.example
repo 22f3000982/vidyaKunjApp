@@ -3,3 +3,5 @@
 DATA_KEY=
 PEPPER=
 SETUP_KEY=
+# The same value goes into the OMR app's server as ERP_KEY.
+OMR_KEY=

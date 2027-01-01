@@ -3,3 +3,8 @@ dist
 .wrangler
 .dev.vars
 *.local
+.live-*.json
+wrangler.live.jsonc
+.live-*
+backups
+*.vkb
